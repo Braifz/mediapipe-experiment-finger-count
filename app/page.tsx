@@ -1,65 +1,139 @@
-import Image from "next/image";
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import Webcam from "react-webcam";
+import {
+  HandLandmarker,
+  FilesetResolver,
+  NormalizedLandmark,
+} from "@mediapipe/tasks-vision";
+import Scene from "@/src/components/Scene";
+
+function countFingers(hand: NormalizedLandmark[]): number {
+  let count = 0;
+
+  // Índice
+  if (hand[8].y < hand[6].y) count++;
+
+  // Medio
+  if (hand[12].y < hand[10].y) count++;
+
+  // Anular
+  if (hand[16].y < hand[14].y) count++;
+
+  // Meñique
+  if (hand[20].y < hand[18].y) count++;
+
+  // Pulgar (eje X, no Y)
+  if (hand[4].x < hand[2].x) count++;
+
+  return count;
+}
 
 export default function Home() {
+  const webcamRef = useRef<Webcam>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const ctxRef = useRef<CanvasRenderingContext2D | null>(null);
+
+  const [handLandmarker, setHandLandmarker] = useState<HandLandmarker | null>(
+    null,
+  );
+  const [fingerDetected, setFingerDetected] = useState(0);
+  const [isLoading, setIsLoading] = useState(true);
+
+  useEffect(() => {
+    const init = async () => {
+      try {
+        const vision = await FilesetResolver.forVisionTasks(
+          "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision/wasm",
+        );
+
+        const landmarker = await HandLandmarker.createFromOptions(vision, {
+          baseOptions: {
+            modelAssetPath:
+              "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+          },
+          runningMode: "VIDEO",
+          numHands: 2,
+        });
+
+        setHandLandmarker(landmarker);
+      } catch (err) {
+        console.error("Error initializing hand landmarker:", err);
+      } finally {
+        setIsLoading(false);
+      }
+    };
+
+    init();
+  }, []);
+
+  useEffect(() => {
+    if (!handLandmarker) return;
+
+    let rafId: number;
+
+    const detect = () => {
+      const video = webcamRef.current?.video;
+      const canvas = canvasRef.current;
+
+      if (!video || !canvas || video.readyState < 2) {
+        rafId = requestAnimationFrame(detect);
+        return;
+      }
+
+      const width = video.videoWidth;
+      const height = video.videoHeight;
+
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+      }
+
+      if (!ctxRef.current) {
+        ctxRef.current = canvas.getContext("2d");
+      }
+
+      const ctx = ctxRef.current!;
+      ctx.clearRect(0, 0, width, height);
+
+      const results = handLandmarker.detectForVideo(video, performance.now());
+
+      results.landmarks?.forEach((hand) => {
+        const fingers = countFingers(hand);
+        setFingerDetected(fingers);
+        console.log("Número detectado:", fingers);
+        hand.forEach((point) => {
+          ctx.beginPath();
+          ctx.arc(point.x * width, point.y * height, 5, 0, Math.PI * 2);
+          ctx.fillStyle = "red";
+          ctx.fill();
+        });
+      });
+
+      rafId = requestAnimationFrame(detect);
+    };
+
+    rafId = requestAnimationFrame(detect);
+    return () => cancelAnimationFrame(rafId);
+  }, [handLandmarker]);
+
   return (
-    <div className="flex min-h-screen items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex min-h-screen w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+    <div className="flex gap-2">
+      <div className="p-8 w-1/2">
+        {isLoading && <p>Loading...</p>}
+
+        <div className="relative w-[640px]">
+          <Webcam ref={webcamRef} className="w-full" />
+          <canvas
+            ref={canvasRef}
+            className="absolute top-0 left-0 w-full h-full pointer-events-none"
+          />
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
+      </div>
+      <div className="w-1/2 p-8 ">
+        <Scene number={fingerDetected} />
+      </div>
     </div>
   );
 }
